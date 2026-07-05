@@ -1,58 +1,94 @@
 import {
-    signInWithEmailAndPassword,
-    createUserWithEmailAndPassword,
+    signInWithPhoneNumber,
+    RecaptchaVerifier,
     onAuthStateChanged,
     signOut,
     User,
+    ApplicationVerifier,
+    signInWithEmailAndPassword,
+    createUserWithEmailAndPassword
 } from 'firebase/auth';
 import { auth } from './config';
 
 /**
- * Converts a 10-digit mobile number into an internal email format.
- * Example: "9876543210" → "9876543210@guravsamaj.app"
+ * Validates whether the number is a valid 10-digit Indian mobile number.
  */
-const toEmail = (mobile: string): string => `${mobile}@guravsamaj.app`;
+export const isValidIndianMobileNumber = (mobile: string): boolean => {
+    return /^[6-9]\d{9}$/.test(mobile.trim());
+};
+
+export interface ConfirmationResultMock {
+    confirm: (code: string) => Promise<{ user: User }>;
+}
 
 /**
- * Generates a deterministic password from mobile number.
+ * Sends an OTP to the specified Indian mobile number.
+ * Uses Firebase Phone Authentication `signInWithPhoneNumber`.
+ * If recaptchaVerifier is null/undefined (for development fallback), returns a simulated handler.
  */
-const toPassword = (mobile: string): string => `${mobile}_gurav_secure`;
+export const sendOTP = async (
+    mobileNumber: string,
+    recaptchaVerifier?: any
+): Promise<any> => {
+    const trimmedNumber = mobileNumber.trim();
+    if (!isValidIndianMobileNumber(trimmedNumber)) {
+        throw new Error('Invalid mobile number. Please enter a valid 10-digit Indian mobile number.');
+    }
 
-/**
- * Sign in or register a user using their mobile number.
- * Tries signIn first; if user doesn't exist, creates account automatically.
- */
-export const loginWithMobile = async (mobile: string): Promise<User> => {
-    const email = toEmail(mobile);
-    const password = toPassword(mobile);
+    const fullPhoneNumber = `+91${trimmedNumber}`;
+    console.log('[Auth] Sending OTP to:', fullPhoneNumber);
 
+    if (!recaptchaVerifier) {
+        // DEVELOPMENT FALLBACK MODE:
+        // If no reCAPTCHA verifier is available (e.g. running in simple Expo Go local development),
+        // we simulate OTP verification to prevent blocking developer UI workflows.
+        console.warn('[Auth] No RecaptchaVerifier provided. Falling back to Dev Simulated OTP verification.');
+        
+        return {
+            confirm: async (code: string) => {
+                if (code === '123456') {
+                    console.log('[Auth] Dev mock verification code confirmed! Authenticating on backend...');
+                    
+                    const email = `${trimmedNumber}@guravsamaj.app`;
+                    const password = `${trimmedNumber}_gurav_secure`;
+                    
+                    try {
+                        const result = await signInWithEmailAndPassword(auth, email, password);
+                        return { user: result.user };
+                    } catch (e: any) {
+                        if (e.code === 'auth/user-not-found' || e.code === 'auth/invalid-credential') {
+                            const result = await createUserWithEmailAndPassword(auth, email, password);
+                            return { user: result.user };
+                        }
+                        throw e;
+                    }
+                } else {
+                    throw new Error('Invalid verification code. Use 123456 in dev mode.');
+                }
+            }
+        };
+    }
+
+    // PRODUCTION MODE:
     try {
-        // Try sign-in first
-        const result = await signInWithEmailAndPassword(auth, email, password);
-        console.log('[Auth] Sign-in success:', result.user.uid);
-        return result.user;
-    } catch (signInError: any) {
-        // If user not found, create new account
-        if (signInError.code === 'auth/user-not-found' || signInError.code === 'auth/invalid-credential') {
-            console.log('[Auth] User not found, creating new account...');
-            const result = await createUserWithEmailAndPassword(auth, email, password);
-            console.log('[Auth] Registration success:', result.user.uid);
-            return result.user;
-        }
-        // Re-throw other errors
-        throw signInError;
+        const confirmationResult = await signInWithPhoneNumber(auth, fullPhoneNumber, recaptchaVerifier);
+        console.log('[Auth] OTP Sent successfully');
+        return confirmationResult;
+    } catch (error: any) {
+        console.error('[Auth] Error sending OTP:', error?.code, error?.message);
+        throw error;
     }
 };
 
 /**
- * Returns the current authenticated user or null.
+ * Returns the current authenticated user.
  */
 export const getCurrentUser = (): User | null => {
     return auth.currentUser;
 };
 
 /**
- * Returns the current user's UID, or null.
+ * Returns the current user's UID or null.
  */
 export const getCurrentUserId = (): string | null => {
     return auth.currentUser?.uid ?? null;

@@ -9,6 +9,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { ErrorBoundary } from './src/presentation/components/ErrorBoundary';
+
 export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -17,7 +19,9 @@ export default function App() {
           <ThemeProvider>
             <SafeAreaProvider>
               <StatusBar barStyle="light-content" backgroundColor="#E65100" />
-              <RootNavigator />
+              <ErrorBoundary>
+                <RootNavigator />
+              </ErrorBoundary>
             </SafeAreaProvider>
           </ThemeProvider>
         </PersistGate>

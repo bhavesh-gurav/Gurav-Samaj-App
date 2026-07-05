@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
     View, Text, StyleSheet, TextInput, TouchableOpacity,
-    Alert, ScrollView, ActivityIndicator, Platform
+    Alert, ScrollView, ActivityIndicator, Switch
 } from 'react-native';
-import { useSelector } from 'react-redux';
+import { useSelector, useDispatch } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../core/theme/ThemeProvider';
 import { useNavigation } from '@react-navigation/native';
@@ -11,22 +11,35 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { createEvent } from '../../data/firebase/firestoreService';
 import { RootState } from '../store';
 import { getCurrentUser } from '../../data/firebase/authService';
+import { Timestamp } from 'firebase/firestore';
+import { clearGuestMode } from '../store/slices/appSlice';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 export const AddEventScreen = () => {
     const { theme } = useTheme();
     const { t } = useTranslation();
     const navigation = useNavigation();
-    const userName = useSelector((state: RootState) => state.app.userName);
+    const dispatch = useDispatch();
+    
+    const isGuest = useSelector((state: RootState) => state.app.isGuest);
+    const userName = useSelector((state: RootState) => state.app.userName) || 'Member';
 
-    const [eventName, setEventName] = React.useState('');
-    const [description, setDescription] = React.useState('');
-    const [address, setAddress] = React.useState('');
-    const [city, setCity] = React.useState('');
-    const [eventDate, setEventDate] = React.useState<Date | null>(null);
-    const [startTime, setStartTime] = React.useState('');
-    const [contactNumber, setContactNumber] = React.useState('');
-    const [showDatePicker, setShowDatePicker] = React.useState(false);
-    const [submitting, setSubmitting] = React.useState(false);
+    const [title, setTitle] = useState('');
+    const [category, setCategory] = useState('General');
+    const [description, setDescription] = useState('');
+    const [address, setAddress] = useState('');
+    const [city, setCity] = useState('');
+    const [eventDate, setEventDate] = useState<Date | null>(null);
+    const [startTime, setStartTime] = useState('');
+    const [endTime, setEndTime] = useState('');
+    const [coverImageUrl, setCoverImageUrl] = useState('');
+    const [contactPersonName, setContactPersonName] = useState('');
+    const [contactPhone, setContactPhone] = useState('');
+    const [isContactVisible, setIsContactVisible] = useState(false);
+    
+    // UI states
+    const [showDatePicker, setShowDatePicker] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
 
     const onDateChange = (_event: any, selectedDate?: Date) => {
         setShowDatePicker(false);
@@ -35,8 +48,18 @@ export const AddEventScreen = () => {
         }
     };
 
+    const handleLoginRedirect = () => {
+        dispatch(clearGuestMode());
+    };
+
     const handleSubmit = async () => {
-        if (!eventName.trim()) {
+        const user = getCurrentUser();
+        if (!user || isGuest) {
+            Alert.alert('Authentication Required', 'Please sign in to submit a community event.');
+            return;
+        }
+
+        if (!title.trim()) {
             Alert.alert('', t('event.nameRequired'));
             return;
         }
@@ -48,47 +71,96 @@ export const AddEventScreen = () => {
             Alert.alert('', t('event.cityRequired'));
             return;
         }
-        if (!eventDate) {
+        if (!eventDate || isNaN(eventDate.getTime())) {
             Alert.alert('', t('event.dateRequired'));
+            return;
+        }
+        
+        // Optional mobile validation: validate if entered
+        if (contactPhone.trim() && !/^[6-9]\d{9}$/.test(contactPhone.trim())) {
+            Alert.alert('', 'Please enter a valid 10-digit Indian mobile number.');
             return;
         }
 
         setSubmitting(true);
         try {
-            // User is already authenticated via LoginScreen
-            const user = getCurrentUser();
-            if (!user) {
-                Alert.alert('Error', 'Not authenticated. Please restart the app.');
-                return;
-            }
-            console.log('[Event] Creating with auth UID:', user.uid);
+            const authorName = userName || 'Samaj Member';
 
             await createEvent({
-                eventName: eventName.trim(),
+                title: title.trim(),
+                category: category.trim(),
                 description: description.trim(),
                 address: address.trim(),
                 city: city.trim(),
-                eventDate: eventDate.toISOString(),
-                startTime: startTime.trim(),
-                contactNumber: contactNumber.trim(),
+                eventDate: Timestamp.fromDate(eventDate),
+                startTime: startTime.trim() || '10:00 AM',
+                endTime: endTime.trim() ? endTime.trim() : null,
+                coverImageUrl: coverImageUrl.trim() ? coverImageUrl.trim() : null,
+                contactPersonName: contactPersonName.trim() || authorName,
+                contactPhone: contactPhone.trim() ? contactPhone.trim() : null,
+                isContactVisible: isContactVisible,
+                status: 'pending',
                 createdByUserId: user.uid,
-                createdByName: userName || 'Unknown',
+                createdByName: authorName
             });
-            Alert.alert('', t('event.success'), [
-                { text: 'OK', onPress: () => navigation.goBack() }
-            ]);
+
+            // Reset form fields
+            setTitle('');
+            setDescription('');
+            setAddress('');
+            setCity('');
+            setEventDate(null);
+            setStartTime('');
+            setEndTime('');
+            setCoverImageUrl('');
+            setContactPersonName('');
+            setContactPhone('');
+            setIsContactVisible(false);
+
+            Alert.alert(
+                'Submitted / सादर केले',
+                'Your event has been submitted for admin approval.',
+                [{ text: 'OK', onPress: () => navigation.goBack() }]
+            );
         } catch (e: any) {
-            console.error('[Event] Firestore error:', e?.message || e);
-            Alert.alert('Error', e?.message || 'Failed to create event');
+            console.error('[Event] Create error details:', e);
+            Alert.alert('Error', 'Failed to submit event. Please check your network and try again.');
         } finally {
             setSubmitting(false);
         }
     };
 
+    // If GUEST: Render warning block instead of search list
+    if (isGuest) {
+        return (
+            <View style={[styles.guestContainer, { backgroundColor: theme.background }]}>
+                <View style={[styles.guestCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                    <MaterialCommunityIcons name="lock-outline" size={60} color={theme.primary} style={{ marginBottom: 15 }} />
+                    <Text style={[styles.guestTitle, { color: theme.textPrimary }]}>
+                        Access Restricted
+                    </Text>
+                    <Text style={[styles.guestMessage, { color: theme.textSecondary }]}>
+                        You must log in to submit events to the Gurav Samaj community.
+                    </Text>
+                    
+                    <TouchableOpacity
+                        style={[styles.guestButton, { backgroundColor: theme.primary }]}
+                        onPress={handleLoginRedirect}
+                    >
+                        <Text style={styles.guestButtonText}>
+                            Log In / लॉग इन करा
+                        </Text>
+                    </TouchableOpacity>
+                </View>
+            </View>
+        );
+    }
+
     const renderInput = (
         label: string,
         value: string,
         onChangeText: (s: string) => void,
+        placeholder = '',
         multiline = false,
         keyboardType: 'default' | 'phone-pad' = 'default'
     ) => (
@@ -102,6 +174,7 @@ export const AddEventScreen = () => {
                 ]}
                 value={value}
                 onChangeText={onChangeText}
+                placeholder={placeholder}
                 multiline={multiline}
                 keyboardType={keyboardType}
                 placeholderTextColor={theme.textSecondary}
@@ -111,13 +184,35 @@ export const AddEventScreen = () => {
 
     return (
         <ScrollView style={[styles.container, { backgroundColor: theme.background }]}>
-            <Text style={[styles.title, { color: theme.primary }]}>{t('event.title')}</Text>
+            <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, marginTop: 10 }]}>
+                
+                {renderInput(t('event.eventName'), title, setTitle, 'e.g. Bhajan Sandhya')}
+                
+                {/* Category Selector */}
+                <View style={styles.fieldContainer}>
+                    <Text style={[styles.label, { color: theme.textSecondary }]}>{t('event.category')}</Text>
+                    <View style={styles.categoryPickerRow}>
+                        {['General', 'Religious', 'Education', 'Social'].map((cat) => (
+                            <TouchableOpacity
+                                key={cat}
+                                style={[
+                                    styles.catChip,
+                                    { borderColor: theme.border },
+                                    category === cat && { backgroundColor: theme.primary, borderColor: theme.primary }
+                                ]}
+                                onPress={() => setCategory(cat)}
+                            >
+                                <Text style={{ color: category === cat ? '#fff' : theme.textPrimary, fontSize: 12 }}>
+                                    {cat}
+                                </Text>
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                </View>
 
-            <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-                {renderInput(t('event.eventName'), eventName, setEventName)}
-                {renderInput(t('event.description'), description, setDescription, true)}
-                {renderInput(t('event.address'), address, setAddress)}
-                {renderInput(t('event.city'), city, setCity)}
+                {renderInput(t('event.description'), description, setDescription, 'Provide details...', true)}
+                {renderInput(t('event.address'), address, setAddress, 'Full street address')}
+                {renderInput(t('event.city'), city, setCity, 'e.g. Mumbai, Pune')}
 
                 {/* Date Picker */}
                 <View style={styles.fieldContainer}>
@@ -132,8 +227,30 @@ export const AddEventScreen = () => {
                     </TouchableOpacity>
                 </View>
 
-                {renderInput(t('event.startTime'), startTime, setStartTime)}
-                {renderInput(t('event.contactNumber'), contactNumber, setContactNumber, false, 'phone-pad')}
+                <View style={styles.rowFields}>
+                    <View style={{ flex: 1, marginRight: 8 }}>
+                        {renderInput(t('event.startTime'), startTime, setStartTime, '10:00 AM')}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                        {renderInput('End Time (Optional)', endTime, setEndTime, '01:00 PM')}
+                    </View>
+                </View>
+
+                {renderInput('Cover Image URL (Optional)', coverImageUrl, setCoverImageUrl, 'https://example.com/image.jpg')}
+                {renderInput('Contact Person Name', contactPersonName, setContactPersonName, 'e.g. Ramesh Gurav')}
+                {renderInput(t('event.contactNumber'), contactPhone, setContactPhone, '10-digit number', false, 'phone-pad')}
+
+                {/* Show phone number switch toggle */}
+                <View style={styles.switchRow}>
+                    <Text style={[styles.switchLabel, { color: theme.textPrimary, flex: 1 }]}>
+                        {t('event.showContactToggle')}
+                    </Text>
+                    <Switch
+                        value={isContactVisible}
+                        onValueChange={setIsContactVisible}
+                        trackColor={{ false: '#767577', true: theme.primary }}
+                    />
+                </View>
 
                 <TouchableOpacity
                     style={[styles.submitButton, { backgroundColor: theme.primary, opacity: submitting ? 0.6 : 1 }]}
@@ -148,11 +265,13 @@ export const AddEventScreen = () => {
                 </TouchableOpacity>
             </View>
 
+            <View style={{ height: 40 }} />
+
             {showDatePicker && (
                 <DateTimePicker
                     value={eventDate || new Date()}
                     mode="date"
-                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                    display="default"
                     minimumDate={new Date()}
                     onChange={onDateChange}
                 />
@@ -162,47 +281,24 @@ export const AddEventScreen = () => {
 };
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        padding: 20,
-    },
-    title: {
-        fontSize: 26,
-        fontWeight: 'bold',
-        marginBottom: 20,
-    },
-    card: {
-        borderWidth: 1,
-        borderRadius: 12,
-        paddingHorizontal: 20,
-        paddingBottom: 10,
-    },
-    fieldContainer: {
-        marginTop: 15,
-    },
-    label: {
-        fontSize: 14,
-        marginBottom: 5,
-    },
-    input: {
-        borderWidth: 1,
-        borderRadius: 8,
-        padding: 12,
-        fontSize: 16,
-    },
-    multilineInput: {
-        height: 80,
-        textAlignVertical: 'top',
-    },
-    submitButton: {
-        marginVertical: 20,
-        paddingVertical: 14,
-        borderRadius: 10,
-        alignItems: 'center',
-    },
-    submitButtonText: {
-        color: '#fff',
-        fontSize: 18,
-        fontWeight: 'bold',
-    },
+    container: { flex: 1, paddingHorizontal: 16 },
+    card: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 16, paddingBottom: 10, marginVertical: 10 },
+    fieldContainer: { marginTop: 15 },
+    label: { fontSize: 13, marginBottom: 5, fontWeight: '600' },
+    input: { borderWidth: 1, borderRadius: 8, padding: 12, fontSize: 15 },
+    multilineInput: { height: 75, textAlignVertical: 'top' },
+    rowFields: { flexDirection: 'row', justifyContent: 'space-between' },
+    categoryPickerRow: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 5 },
+    catChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 15, borderWidth: 1, marginRight: 8, marginBottom: 8 },
+    switchRow: { flexDirection: 'row', alignItems: 'center', marginTop: 20 },
+    switchLabel: { fontSize: 13, fontWeight: '600' },
+    submitButton: { marginVertical: 25, paddingVertical: 14, borderRadius: 10, alignItems: 'center' },
+    submitButtonText: { color: '#fff', fontSize: 16, fontWeight: 'bold' },
+    // Guest wrapper styling
+    guestContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
+    guestCard: { width: '100%', maxWidth: 400, borderRadius: 16, padding: 24, alignItems: 'center', borderWidth: 1 },
+    guestTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 10, textAlign: 'center' },
+    guestMessage: { fontSize: 14, textAlign: 'center', marginBottom: 25, lineHeight: 20 },
+    guestButton: { width: '100%', paddingVertical: 14, borderRadius: 10, alignItems: 'center' },
+    guestButtonText: { color: '#fff', fontSize: 16, fontWeight: 'bold' }
 });

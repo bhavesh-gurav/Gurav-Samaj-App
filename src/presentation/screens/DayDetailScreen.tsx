@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
-import { useRoute, RouteProp } from '@react-navigation/native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, Alert } from 'react-native';
+import { useRoute, RouteProp, useNavigation, NavigationProp } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../core/theme/ThemeProvider';
 import { translatePanchangField } from '../../core/utils/panchangTranslations';
 import { calculatePanchang } from '../../core/utils/panchang';
 import { INDIAN_NATIONAL_HOLIDAYS } from '../../core/constants/nationalHolidays';
+import { getApprovedUpcomingEvents } from '../../data/firebase/firestoreService';
+import { CommunityEvent } from '../../domain/models/Event';
 import * as Location from 'expo-location';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { notificationService } from '../../core/utils/notificationService';
 
 type ParamList = {
     DayDetail: {
@@ -27,6 +31,7 @@ const FALLBACK_LON = 72.8777;
 
 export const DayDetailScreen = () => {
     const route = useRoute<RouteProp<ParamList, 'DayDetail'>>();
+    const navigation = useNavigation<NavigationProp<any>>();
     const { theme, isDark } = useTheme();
     const { t, i18n } = useTranslation();
     const { isoDate } = route.params;
@@ -34,6 +39,7 @@ export const DayDetailScreen = () => {
 
     const [panchangData, setPanchangData] = useState<any>(null);
     const [loading, setLoading] = useState(true);
+    const [dayEvents, setDayEvents] = useState<CommunityEvent[]>([]);
 
     const dateParts = isoDate.split('-');
     const dateObj = new Date(parseInt(dateParts[0]), parseInt(dateParts[1]) - 1, parseInt(dateParts[2]));
@@ -66,11 +72,22 @@ export const DayDetailScreen = () => {
                 festivals.push(h.name);
             }
 
+            // Query events matching this specific date
+            try {
+                const upcoming = await getApprovedUpcomingEvents();
+                const matched = upcoming.filter((e) => {
+                    if (!e.eventDate) return false;
+                    const evIso = e.eventDate.toDate().toISOString().split('T')[0];
+                    return evIso === isoDate;
+                });
+                setDayEvents(matched);
+            } catch (e) {
+                console.warn('[DayDetail] Events query fail:', e);
+            }
+
             setPanchangData({
                 ...calculated,
-                festivals,
-                birthdays: [], // mock
-                communityEvents: [], // mock
+                festivals
             });
             setLoading(false);
         })();
@@ -78,6 +95,21 @@ export const DayDetailScreen = () => {
 
     // Helper to translate values based on language
     const tr = (val: string): string => translatePanchangField(val, lng);
+
+    const handleSetReminder = async () => {
+        if (!panchangData) return;
+        const triggerTime = new Date(dateObj);
+        triggerTime.setHours(7, 0, 0, 0); // Auspicious reminder at 7:00 AM
+
+        const festTitle = panchangData.festivals.length > 0 ? panchangData.festivals[0] : `Panchang: ${tr(panchangData.tithi)}`;
+
+        await notificationService.scheduleReminder({
+            id: `panchang_${isoDate}`,
+            title: festTitle,
+            body: `Panchang: ${tr(panchangData.tithi)}, ${tr(panchangData.nakshatra)}`,
+            date: triggerTime
+        });
+    };
 
     if (loading || !panchangData) {
         return (
@@ -97,11 +129,28 @@ export const DayDetailScreen = () => {
                 </Text>
                 <Text style={styles.headerDayName}>{dayName}</Text>
                 {panchangData.festivals.length > 0 && (
-                    <View style={styles.festivalBadge}>
-                        <Text style={styles.festivalBadgeText}>{panchangData.festivals[0]}</Text>
-                    </View>
+                    <TouchableOpacity 
+                        style={styles.festivalBadge}
+                        onPress={() => navigation.navigate('FestivalDetail', {
+                            festivalName: panchangData.festivals[0],
+                            dateStr: isoDate
+                        })}
+                    >
+                        <Text style={styles.festivalBadgeText}>{panchangData.festivals[0]} ›</Text>
+                    </TouchableOpacity>
                 )}
             </View>
+
+            {/* Set Auspicious Reminder Trigger */}
+            <TouchableOpacity 
+                style={[styles.reminderBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                onPress={handleSetReminder}
+            >
+                <MaterialCommunityIcons name="bell-plus" size={20} color={theme.primary} />
+                <Text style={[styles.reminderBtnText, { color: theme.textPrimary, marginLeft: 8 }]}>
+                    Set Daily Auspicious Reminder
+                </Text>
+            </TouchableOpacity>
 
             {/* ── Section 1: Panchang Details ── */}
             <View style={[styles.section, { backgroundColor: theme.surface, borderColor: theme.border }]}>
@@ -125,16 +174,48 @@ export const DayDetailScreen = () => {
                 )}
             </View>
 
-            {/* ── Section 3: Festivals ── */}
+            {/* ── Section 3: Approved Community Events ── */}
+            <View style={[styles.section, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                <Text style={[styles.sectionTitle, { color: theme.primary }]}>{t('detail.communityEvents')}</Text>
+                {dayEvents.length === 0 ? (
+                    <Text style={{ color: theme.textSecondary, fontSize: 13 }}>No events scheduled for this day.</Text>
+                ) : (
+                    dayEvents.map((evt) => (
+                        <TouchableOpacity
+                            key={evt.id}
+                            style={styles.eventRowItem}
+                            onPress={() => navigation.navigate('EventDetail', { eventId: evt.id })}
+                        >
+                            <View style={{ flex: 1 }}>
+                                <Text style={{ color: theme.textPrimary, fontWeight: 'bold', fontSize: 14 }}>{evt.title}</Text>
+                                <Text style={{ color: theme.textSecondary, fontSize: 12, marginTop: 2 }}>
+                                    ⏰ {evt.startTime} - {evt.endTime} | 📍 {evt.city}
+                                </Text>
+                            </View>
+                            <MaterialCommunityIcons name="chevron-right" size={22} color={theme.primary} />
+                        </TouchableOpacity>
+                    ))
+                )}
+            </View>
+
+            {/* ── Section 4: Festivals & Holidays List ── */}
             {panchangData.festivals.length > 0 && (
                 <View style={[styles.section, { backgroundColor: theme.surface, borderColor: theme.border }]}>
                     <Text style={[styles.sectionTitle, { color: theme.primary }]}>{t('detail.festivals')}</Text>
                     {panchangData.festivals.map((festName: string, i: number) => (
-                        <View key={i} style={styles.listItem}>
+                        <TouchableOpacity 
+                            key={i} 
+                            style={styles.listItem}
+                            onPress={() => navigation.navigate('FestivalDetail', {
+                                festivalName: festName,
+                                dateStr: isoDate
+                            })}
+                        >
                             <Text style={[styles.listTitle, { color: theme.textPrimary }]}>
                                 🇮🇳 {festName}
                             </Text>
-                        </View>
+                            <MaterialCommunityIcons name="chevron-right" size={20} color={theme.textSecondary} />
+                        </TouchableOpacity>
                     ))}
                 </View>
             )}
@@ -189,6 +270,17 @@ const styles = StyleSheet.create({
     rowEndTime: { fontSize: 11, marginTop: 2 },
     listItem: {
         paddingVertical: 8, borderBottomWidth: 0.5, borderBottomColor: '#eee',
+        flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'
     },
     listTitle: { fontSize: 15, fontWeight: '500' },
+    reminderBtn: {
+        marginHorizontal: 12, marginBottom: 12, padding: 14, borderRadius: 12, borderWidth: 1,
+        flexDirection: 'row', justifyContent: 'center', alignItems: 'center',
+        shadowColor: '#000', shadowOpacity: 0.03, shadowRadius: 4, elevation: 1
+    },
+    reminderBtnText: { fontSize: 14, fontWeight: 'bold' },
+    eventRowItem: {
+        flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+        paddingVertical: 10, borderBottomWidth: 0.5, borderBottomColor: '#eee'
+    }
 });

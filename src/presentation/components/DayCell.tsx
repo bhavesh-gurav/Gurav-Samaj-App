@@ -62,6 +62,7 @@ const DayCellComponent = ({ cell, cellHeight, onPress }: DayCellProps) => {
                     backgroundColor: bgColor,
                     borderColor: borderColor,
                     borderWidth: borderWidth,
+                    opacity: (cell as any).isDimmed ? 0.25 : 1,
                 },
                 isToday && styles.todayShadow
             ]}

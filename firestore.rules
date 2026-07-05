@@ -1,0 +1,103 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper: Checks if the user is logged in
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Helper: Checks if the user owns the record
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Helper: Checks if the user is an admin
+    function isAdmin() {
+      return isAuthenticated() && request.auth.token.admin == true;
+    }
+
+    // Member Profiles Collection (Directory profile details)
+    match /memberProfiles/{userId} {
+      allow read: if isAuthenticated() || resource.data.isDirectoryVisible == true;
+      allow create, update: if isOwner(userId);
+      allow delete: if false;
+    }
+
+    // Announcements Collection (Community alerts)
+    match /announcements/{annId} {
+      allow read: if true; // public announcements readable by all, including guests
+      allow write: if isAdmin();
+    }
+
+    // Events Collection (Community gatherings)
+    match /events/{eventId} {
+      // Normal users can read only approved events and their own events
+      allow read: if resource.data.status == 'approved' || (isAuthenticated() && resource.data.createdByUserId == request.auth.uid) || isAdmin();
+      
+      // Creating requires authenticated user. Newly created events must be marked as pending, createdByUserId must match, and admin fields cannot be set.
+      allow create: if isAuthenticated() && 
+        request.resource.data.status == 'pending' &&
+        request.resource.data.createdByUserId == request.auth.uid &&
+        (!('approvedByUserId' in request.resource.data) || request.resource.data.approvedByUserId == null) &&
+        (!('approvedAt' in request.resource.data) || request.resource.data.approvedAt == null) &&
+        (!('rejectionReason' in request.resource.data) || request.resource.data.rejectionReason == null);
+      
+      // Normal users can update/delete only their own pending events.
+      // They cannot modify admin fields.
+      allow update: if isAdmin() || (
+        isAuthenticated() && 
+        resource.data.createdByUserId == request.auth.uid && 
+        resource.data.status == 'pending' &&
+        request.resource.data.status == 'pending' &&
+        (!('approvedByUserId' in request.resource.data) || request.resource.data.approvedByUserId == resource.data.approvedByUserId) &&
+        (!('approvedAt' in request.resource.data) || request.resource.data.approvedAt == resource.data.approvedAt) &&
+        (!('rejectionReason' in request.resource.data) || request.resource.data.rejectionReason == resource.data.rejectionReason)
+      );
+
+      allow delete: if isAdmin() || (
+        isAuthenticated() && 
+        resource.data.createdByUserId == request.auth.uid && 
+        resource.data.status == 'pending'
+      );
+    }
+
+    // Event RSVPs Collection
+    match /eventRsvps/{rsvpId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+    }
+
+    // Contact Requests Collection (Directory contact details exchange)
+    match /contactRequests/{requestId} {
+      allow read: if isAuthenticated() && (
+        resource.data.senderId == request.auth.uid || 
+        resource.data.receiverId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isAuthenticated() && request.resource.data.senderId == request.auth.uid;
+      allow update: if isAuthenticated() && (
+        resource.data.receiverId == request.auth.uid ||
+        isAdmin()
+      );
+      allow delete: if isAuthenticated() && (
+        resource.data.senderId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // Organization Contact & settings
+    match /organizationSettings/{settingId} {
+      allow read: if true; // visible to guests too for Help desk information
+      allow write: if isAdmin();
+    }
+
+    // Reports Collection (Moderation alerts)
+    match /reports/{reportId} {
+      allow read: if isAdmin();
+      allow create: if isAuthenticated() && request.resource.data.reportedById == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}
